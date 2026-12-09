@@ -36,12 +36,8 @@ class PolicyWrapper:
         self._validate_joint_names("policy observation", cfg_policy.obs_dof.joint_names)
         self._validate_joint_names("policy action", cfg_policy.action_dof.joint_names)
         if not self.pad_missing_dofs:
-            self._require_joint_subset(
-                "policy observation", cfg_policy.obs_dof.joint_names, env_dof_cfg.joint_names
-            )
-            self._require_joint_subset(
-                "policy action", cfg_policy.action_dof.joint_names, env_dof_cfg.joint_names
-            )
+            self._require_joint_subset("policy observation", cfg_policy.obs_dof.joint_names, env_dof_cfg.joint_names)
+            self._require_joint_subset("policy action", cfg_policy.action_dof.joint_names, env_dof_cfg.joint_names)
 
         policy_type = cfg_policy.policy_type
         policy_name = policy_type
@@ -59,9 +55,7 @@ class PolicyWrapper:
             self._require_joint_subset(
                 "policy observation", self.policy.cfg_obs_dof.joint_names, env_dof_cfg.joint_names
             )
-            self._require_joint_subset(
-                "policy action", self.policy.cfg_action_dof.joint_names, env_dof_cfg.joint_names
-            )
+            self._require_joint_subset("policy action", self.policy.cfg_action_dof.joint_names, env_dof_cfg.joint_names)
         self.obs_adapter = DoFAdapter(env_dof_cfg.joint_names, self.policy.cfg_obs_dof.joint_names)
         self.actions_adapter = DoFAdapter(self.policy.cfg_action_dof.joint_names, env_dof_cfg.joint_names)
 
@@ -212,7 +206,7 @@ class RlPipeline(Pipeline):
             else:
                 self.env.shutdown()
 
-    def post_step_callback(self, env_data, ctrl_data, extras, pd_target):
+    def post_step_callback(self, env_data, ctrl_data, extras, pd_target, *, dry_run: bool = False):
         self.timestep += 1
         commands = ctrl_data.get("COMMANDS", [])
         for command in commands:
@@ -232,15 +226,11 @@ class RlPipeline(Pipeline):
                     if self._has_default_pose_mode:
                         # Policy is already active — just switch target
                         # from default pose to motion (instant, no blend).
-                        logger.info(
-                            f"{command} — starting motion from frame 0"
-                        )
+                        logger.info(f"{command} — starting motion from frame 0")
                         self._set_default_pose_mode(False)
                     else:
                         # Legacy path: full blend-in needed.
-                        logger.info(
-                            f"{command} — re-entering blend-in phase"
-                        )
+                        logger.info(f"{command} — re-entering blend-in phase")
                         self._pending_blend_in = True
                 case "[MOTION_FADE_OUT]":
                     if self._has_default_pose_mode:
@@ -263,6 +253,15 @@ class RlPipeline(Pipeline):
             self.policy.debug_viz(self.visualizer, env_data, ctrl_data, extras)
 
         self.safety_check()
+        publish_eval = getattr(self, "_publish_eval_telemetry", None)
+        if publish_eval is not None:
+            publish_eval(
+                env_data,
+                extras,
+                mode="RL_DEFAULT",
+                rl_active=not self._blend_out_active,
+                dry_run=dry_run,
+            )
         if self.cfg.debug.log_obs:
             self.debug_logger.log(
                 env_data=env_data,
@@ -307,7 +306,7 @@ class RlPipeline(Pipeline):
         if not dry_run:
             self.env.step(pd_target, extras.get("hand_pose", None))
 
-        self.post_step_callback(env_data, ctrl_data, extras, pd_target)
+        self.post_step_callback(env_data, ctrl_data, extras, pd_target, dry_run=dry_run)
 
         # Handle pending blend-in (after MOTION_RESET / FADE_IN).
         if self._pending_blend_in:
@@ -362,9 +361,7 @@ class RlPipeline(Pipeline):
             desired_motor_angle = init_motor_angle
         elif self._has_default_pose_mode:
             # Ramp to the env's default standing pose (not motion frame 0).
-            desired_motor_angle = np.array(
-                self.env.dof_cfg.default_pos, dtype=np.float32
-            )
+            desired_motor_angle = np.array(self.env.dof_cfg.default_pos, dtype=np.float32)
         else:
             desired_motor_angle = self.policy.get_init_dof_pos()
 
@@ -378,10 +375,7 @@ class RlPipeline(Pipeline):
             blend_steps = int(5.0 * self.freq)
 
         # ── Phase 1: Ramp joints to default pose ──
-        logger.warning(
-            f"prepare: phase 1 — ramp joints ({ramp_steps} steps, "
-            f"{ramp_steps / self.freq:.1f}s)"
-        )
+        logger.warning(f"prepare: phase 1 — ramp joints ({ramp_steps} steps, {ramp_steps / self.freq:.1f}s)")
         pbar = ProgressBar("Prepare: ramp joints", ramp_steps)
 
         last_step_time = time.time()
@@ -411,10 +405,7 @@ class RlPipeline(Pipeline):
         # Actions blend from raw default DOF to policy output.
         self._set_default_pose_mode(True)
 
-        logger.warning(
-            f"prepare: phase 2 — blend policy ({blend_steps} steps, "
-            f"{blend_steps / self.freq:.1f}s)"
-        )
+        logger.warning(f"prepare: phase 2 — blend policy ({blend_steps} steps, {blend_steps / self.freq:.1f}s)")
         pbar = ProgressBar("Prepare: blend policy", blend_steps)
 
         last_step_time = time.time()
