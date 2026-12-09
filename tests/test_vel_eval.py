@@ -158,9 +158,13 @@ class TestVelEvalKinematicsAndStorage(unittest.TestCase):
             self.assertEqual(load_segments(runs[0]), suggested)
 
             result = analyze_segments(trace, suggested)
-            self.assertEqual(result["status"], "placeholder")
+            self.assertEqual(result["status"], "ok")
             self.assertEqual(result["num_segments"], 1)
+            self.assertEqual(result["num_steady_segments"], 1)
             self.assertGreater(result["total_samples"], 0)
+            self.assertLess(result["mae_vel_xy"], 0.02)
+            self.assertLess(result["mae_ang_z"], 0.02)
+            self.assertLess(result["mae_combined"], 0.03)
 
             # 2. G1 run
             g1_writer = EvalRunWriter(
@@ -189,6 +193,20 @@ class TestVelEvalKinematicsAndStorage(unittest.TestCase):
             self.assertTrue(np.all(g1_trace.odom_valid))
             np.testing.assert_allclose(g1_trace.act_vx, 0.39, atol=1e-5)
             np.testing.assert_allclose(g1_trace.act_vyaw, -0.19, atol=1e-5)
+
+            # Verify exact eval.py error formulas on G1 run (error = [-0.01, -0.01, +0.01])
+            g1_eval = analyze_segments(
+                g1_trace,
+                [
+                    {"id": "seg_1", "label": "steady", "kind": "steady", "t_start": 0.0, "t_end": 0.38},
+                    {"id": "stop_1", "label": "stop", "kind": "stopping", "t_start": 0.0, "t_end": 0.38},
+                ],
+            )
+            self.assertAlmostEqual(g1_eval["mae_vel_xy"], np.hypot(0.01, 0.01), places=4)
+            self.assertAlmostEqual(g1_eval["mae_ang_z"], 0.01, places=4)
+            self.assertAlmostEqual(g1_eval["mae_combined"], np.sqrt(3 * 0.01**2), places=4)
+            expected_disp = np.hypot(0.4 * 19 * 0.02, 0.1 * 19 * 0.02)
+            self.assertAlmostEqual(g1_eval["stopping_distance"], expected_disp, places=4)
 
     def test_parse_odometry_message_and_highfreq_defaults(self):
         from vel_eval.odin import Odin1SubscriberConfig, parse_odometry_message

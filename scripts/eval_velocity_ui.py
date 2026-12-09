@@ -15,7 +15,7 @@ import numpy as np
 from dash import Dash, Input, Output, State, ctx, dash_table, dcc, html
 from plotly import graph_objects as go
 from plotly.subplots import make_subplots
-from vel_eval.analysis import analyze_segments, suggest_steady_segments
+from vel_eval.analysis import analyze_segments, suggest_steady_segments, suggest_stopping_segments
 from vel_eval.storage import EvalTrace, list_runs, load_run, load_segments, save_segments
 
 
@@ -130,16 +130,23 @@ def build_velocity_figure(
                 layer="below",
             )
 
-    # Shade user-selected steady-state segments
+    # Shade user-selected segments (green=steady tracking, orange=stopping distance)
     for seg in segments:
         t0 = float(seg["t_start"])
         t1 = float(seg["t_end"])
+        kind = str(seg.get("kind") or "steady").lower()
         label = str(seg.get("label") or seg.get("id") or "")
+        if kind == "stopping":
+            fill = "rgba(255, 127, 14, 0.20)"
+            border = "rgba(255, 127, 14, 0.80)"
+        else:
+            fill = "rgba(44, 160, 44, 0.20)"
+            border = "rgba(44, 160, 44, 0.75)"
         fig.add_vrect(
             x0=t0,
             x1=t1,
-            fillcolor="rgba(44, 160, 44, 0.20)",
-            line={"color": "rgba(44, 160, 44, 0.75)", "width": 1.5},
+            fillcolor=fill,
+            line={"color": border, "width": 1.5},
             annotation_text=label,
             annotation_position="top left",
             layer="below",
@@ -187,13 +194,15 @@ def build_auxiliary_figure(trace: EvalTrace, segments: list[dict[str, Any]]) -> 
         for seg in segments:
             seg_mask = valid & (trace.t_sec >= float(seg["t_start"])) & (trace.t_sec <= float(seg["t_end"]))
             if np.any(seg_mask):
+                kind = str(seg.get("kind") or "steady").lower()
+                color = "#ff7f0e" if kind == "stopping" else "#2ca02c"
                 fig.add_trace(
                     go.Scatter(
                         x=trace.pos_x[seg_mask],
                         y=trace.pos_y[seg_mask],
                         mode="lines",
                         name=str(seg.get("label") or seg.get("id") or "segment"),
-                        line={"color": "#2ca02c", "width": 4},
+                        line={"color": color, "width": 4},
                     ),
                     row=1,
                     col=1,
@@ -364,11 +373,30 @@ def create_app(data_dir: str | Path) -> Dash:
                                             ),
                                         ],
                                     ),
+                                    html.Div(
+                                        style={"minWidth": "105px"},
+                                        children=[
+                                            html.Label("Kind", style={"display": "block", "fontSize": "12px"}),
+                                            dcc.Dropdown(
+                                                id="seg-kind-input",
+                                                options=[
+                                                    {"label": "steady", "value": "steady"},
+                                                    {"label": "stopping", "value": "stopping"},
+                                                ],
+                                                value="steady",
+                                                clearable=False,
+                                                style={"fontSize": "13px"},
+                                            ),
+                                        ],
+                                    ),
                                     html.Button(
                                         "Add Segment", id="add-seg-btn", n_clicks=0, style={"padding": "6px 12px"}
                                     ),
                                     html.Button(
-                                        "Auto-Suggest", id="auto-seg-btn", n_clicks=0, style={"padding": "6px 12px"}
+                                        "Suggest Steady", id="auto-seg-btn", n_clicks=0, style={"padding": "6px 12px"}
+                                    ),
+                                    html.Button(
+                                        "Suggest Stop", id="auto-stop-btn", n_clicks=0, style={"padding": "6px 12px"}
                                     ),
                                     html.Button(
                                         "Save Segments", id="save-seg-btn", n_clicks=0, style={"padding": "6px 12px"}
@@ -380,6 +408,7 @@ def create_app(data_dir: str | Path) -> Dash:
                                 id="segments-table",
                                 columns=[
                                     {"name": "ID", "id": "id", "editable": False},
+                                    {"name": "Kind", "id": "kind", "editable": True},
                                     {"name": "Label", "id": "label", "editable": True},
                                     {"name": "t_start (s)", "id": "t_start", "type": "numeric", "editable": True},
                                     {"name": "t_end (s)", "id": "t_end", "type": "numeric", "editable": True},
@@ -406,7 +435,7 @@ def create_app(data_dir: str | Path) -> Dash:
                                     "marginBottom": "8px",
                                 },
                                 children=[
-                                    html.H4("Analysis Output (Placeholder)", style={"margin": 0}),
+                                    html.H4("Velocity Tracking & Stopping Metrics", style={"margin": 0}),
                                     html.Button(
                                         "Run Analysis",
                                         id="analyze-btn",
@@ -420,11 +449,14 @@ def create_app(data_dir: str | Path) -> Dash:
                                 id="analysis-table",
                                 columns=[
                                     {"name": "Label", "id": "label"},
-                                    {"name": "Duration (s)", "id": "duration_s"},
-                                    {"name": "Samples", "id": "sample_count"},
-                                    {"name": "Valid Odom", "id": "valid_odom_count"},
-                                    {"name": "Mean Cmd (vx, vy, vyaw)", "id": "mean_cmd"},
-                                    {"name": "Error Metric", "id": "tracking_error"},
+                                    {"name": "Kind", "id": "kind"},
+                                    {"name": "N", "id": "valid_odom_count"},
+                                    {"name": "Cmd (vx, vy, vyaw)", "id": "mean_cmd"},
+                                    {"name": "Act (vx, vy, vyaw)", "id": "mean_act"},
+                                    {"name": "MAE XY (m/s)", "id": "mae_vel_xy"},
+                                    {"name": "MAE Yaw (rad/s)", "id": "mae_ang_z"},
+                                    {"name": "MAE Comb", "id": "mae_combined"},
+                                    {"name": "XY Disp (m)", "id": "xy_displacement_m"},
                                 ],
                                 data=[],
                                 style_table={"maxHeight": "230px", "overflowY": "auto"},
@@ -473,6 +505,7 @@ def create_app(data_dir: str | Path) -> Dash:
         Input("run-dropdown", "value"),
         Input("add-seg-btn", "n_clicks"),
         Input("auto-seg-btn", "n_clicks"),
+        Input("auto-stop-btn", "n_clicks"),
         Input("clear-seg-btn", "n_clicks"),
         Input("save-seg-btn", "n_clicks"),
         Input("segments-table", "data"),
@@ -480,12 +513,14 @@ def create_app(data_dir: str | Path) -> Dash:
         State("seg-start-input", "value"),
         State("seg-end-input", "value"),
         State("seg-label-input", "value"),
+        State("seg-kind-input", "value"),
         State("smooth-slider", "value"),
     )
     def _manage_segments(
         run_path: str | None,
         _add_clicks: int,
         _auto_clicks: int,
+        _auto_stop_clicks: int,
         _clear_clicks: int,
         _save_clicks: int,
         table_data: list[dict[str, Any]],
@@ -493,6 +528,7 @@ def create_app(data_dir: str | Path) -> Dash:
         t_start: float | None,
         t_end: float | None,
         label: str | None,
+        kind: str | None,
         smooth_window_s: float,
     ):
         trigger = ctx.triggered_id
@@ -500,6 +536,8 @@ def create_app(data_dir: str | Path) -> Dash:
             if not run_path:
                 return [], "No run directory selected."
             loaded = load_segments(run_path)
+            for row in loaded:
+                row.setdefault("kind", "steady")
             msg = (
                 f"Loaded {len(loaded)} saved segment(s) from segments.json."
                 if loaded
@@ -518,9 +556,13 @@ def create_app(data_dir: str | Path) -> Dash:
                     continue
                 if b <= a:
                     continue
+                row_kind = str(row.get("kind") or "steady").strip().lower()
+                if row_kind not in ("steady", "stopping"):
+                    row_kind = "steady"
                 cleaned.append(
                     {
                         "id": str(row.get("id") or f"seg_{idx}"),
+                        "kind": row_kind,
                         "label": str(row.get("label") or f"segment_{idx}"),
                         "t_start": round(a, 3),
                         "t_end": round(b, 3),
@@ -532,23 +574,34 @@ def create_app(data_dir: str | Path) -> Dash:
             if t_start is None or t_end is None or float(t_end) <= float(t_start):
                 return segments, "Invalid segment bounds: ensure t_end > t_start."
             next_idx = len(segments) + 1
-            seg_label = (label or "").strip() or f"segment_{next_idx}"
+            seg_kind = str(kind or "steady").lower()
+            seg_label = (label or "").strip() or f"{seg_kind}_{next_idx}"
             segments.append(
                 {
                     "id": f"seg_{next_idx}",
+                    "kind": seg_kind,
                     "label": seg_label,
                     "t_start": round(float(t_start), 3),
                     "t_end": round(float(t_end), 3),
                 }
             )
-            return segments, f"Added {seg_label} [{float(t_start):.3f}s, {float(t_end):.3f}s]."
+            return segments, f"Added [{seg_kind}] {seg_label} [{float(t_start):.3f}s, {float(t_end):.3f}s]."
 
         if trigger == "auto-seg-btn":
             if not run_path:
                 return segments, "Select a run first."
             trace = load_run(run_path, smooth_window_s=float(smooth_window_s or 0.0))
             suggested = suggest_steady_segments(trace)
-            return suggested, f"Auto-suggested {len(suggested)} steady-state segment(s)."
+            stopping = [s for s in segments if s.get("kind") == "stopping"]
+            return suggested + stopping, f"Auto-suggested {len(suggested)} steady-state segment(s)."
+
+        if trigger == "auto-stop-btn":
+            if not run_path:
+                return segments, "Select a run first."
+            trace = load_run(run_path, smooth_window_s=float(smooth_window_s or 0.0))
+            suggested_stop = suggest_stopping_segments(trace)
+            steady = [s for s in segments if s.get("kind", "steady") != "stopping"]
+            return steady + suggested_stop, f"Auto-suggested {len(suggested_stop)} stopping segment(s)."
 
         if trigger == "clear-seg-btn":
             return [], "Cleared all segments."
@@ -632,18 +685,39 @@ def create_app(data_dir: str | Path) -> Dash:
 
         trace = load_run(run_path, smooth_window_s=float(smooth_window_s or 0.0))
         result = analyze_segments(trace, segments)
-        summary = (
-            f"[{result['status'].upper()}] {result['message']} "
-            f"Segments={result['num_segments']}, Total duration={result['total_duration_s']}s, "
-            f"Samples={result['total_samples']} (valid odom={result['total_valid_odom']})."
-        )
-        rows = [
-            {
-                **seg,
-                "mean_cmd": f"({seg['mean_cmd_vx']:+.2f}, {seg['mean_cmd_vy']:+.2f}, {seg['mean_cmd_vyaw']:+.2f})",
-            }
-            for seg in result["segments"]
+
+        def _fmt(val: float | None, unit: str = "") -> str:
+            return f"{val:.4f}{unit}" if val is not None else "n/a"
+
+        summary_parts = [
+            f"Steady ({result['num_steady_segments']}): "
+            f"mae_vel_xy={_fmt(result['mae_vel_xy'], ' m/s')}, "
+            f"mae_ang_z={_fmt(result['mae_ang_z'], ' rad/s')}, "
+            f"mae_combined={_fmt(result['mae_combined'])}",
+            f"Pooled: mae_vel_xy={_fmt(result['pooled_mae_vel_xy'], ' m/s')}, "
+            f"mae_ang_z={_fmt(result['pooled_mae_ang_z'], ' rad/s')}, "
+            f"mae_combined={_fmt(result['pooled_mae_combined'])}",
         ]
+        if result["stopping_distance"] is not None:
+            summary_parts.append(
+                f"Stopping ({result['num_stopping_segments']}): mean_dist={_fmt(result['stopping_distance'], ' m')}"
+            )
+        summary = " | ".join(summary_parts)
+
+        rows = []
+        for seg in result["segments"]:
+            act_str = (
+                f"({seg['mean_act_vx']:+.2f}, {seg['mean_act_vy']:+.2f}, {seg['mean_act_vyaw']:+.2f})"
+                if seg["mean_act_vx"] is not None
+                else "n/a"
+            )
+            rows.append(
+                {
+                    **seg,
+                    "mean_cmd": f"({seg['mean_cmd_vx']:+.2f}, {seg['mean_cmd_vy']:+.2f}, {seg['mean_cmd_vyaw']:+.2f})",
+                    "mean_act": act_str,
+                }
+            )
         return summary, rows
 
     return app
