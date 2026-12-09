@@ -190,8 +190,14 @@ class TestVelEvalKinematicsAndStorage(unittest.TestCase):
             np.testing.assert_allclose(g1_trace.act_vx, 0.39, atol=1e-5)
             np.testing.assert_allclose(g1_trace.act_vyaw, -0.19, atol=1e-5)
 
-    def test_parse_odometry_message(self):
-        from vel_eval.odin import parse_odometry_message
+    def test_parse_odometry_message_and_highfreq_defaults(self):
+        from vel_eval.odin import Odin1SubscriberConfig, parse_odometry_message
+
+        cfg = Odin1SubscriberConfig()
+        self.assertEqual(cfg.topic, "/odin1/odometry_highfreq")
+        self.assertEqual(cfg.qos_depth, 2000)
+        self.assertEqual(cfg.qos_reliability, "reliable")
+        self.assertTrue(cfg.background_spin)
 
         msg = SimpleNamespace(
             header=SimpleNamespace(stamp=SimpleNamespace(sec=12, nanosec=500_000_000), frame_id="odom"),
@@ -217,6 +223,56 @@ class TestVelEvalKinematicsAndStorage(unittest.TestCase):
         self.assertAlmostEqual(parsed["quaternion"][3], 1.0)
         self.assertAlmostEqual(parsed["header_stamp_sec"], 12.5)
         self.assertAlmostEqual(parsed["pose_cov0"], 0.01)
+
+    def test_400hz_odin_highfreq_reconstruction_and_smoothing(self):
+        from vel_eval.storage import EvalRunWriter, load_run
+
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = EvalRunWriter(
+                tmp,
+                metadata={
+                    "robot": "x2",
+                    "robot_variant": "x2_31dof",
+                    "odom_source": "odin1",
+                    "odom_topic": "/odin1/odometry_highfreq",
+                },
+            )
+            base_ns = 10_000_000_000
+            # 2 seconds: 50 Hz telemetry (100 samples), 400 Hz Odin1 (800 samples)
+            for i in range(100):
+                writer.write_telemetry(
+                    {
+                        "mono_ns": base_ns + i * 20_000_000,
+                        "timestep": i,
+                        "robot": "x2",
+                        "robot_variant": "x2_31dof",
+                        "mode": "RL_DEFAULT",
+                        "rl_active": True,
+                        "locomotion_command": [0.45, 0.0, 0.0, 0.64, 0.0],
+                        "base_ang_vel": [0.0, 0.0, 0.0],
+                        "waist_joint_names": ["waist_yaw_joint", "waist_pitch_joint", "waist_roll_joint"],
+                        "waist_dof_pos": [0.0, 0.0, 0.0],
+                    }
+                )
+            for j in range(800):
+                t_s = j * 0.0025
+                writer.write_odom(
+                    {
+                        "mono_ns": base_ns + int(j * 2_500_000),
+                        "position": [0.45 * t_s, 0.0, 0.8],
+                        "quaternion": [0.0, 0.0, 0.0, 1.0],
+                        "linear_velocity": [0.45, 0.0, 0.0],
+                        "angular_velocity": [0.0, 0.0, 0.0],
+                        "valid": True,
+                    }
+                )
+            writer.close()
+
+            trace = load_run(writer.run_dir, smooth_window_s=0.10)
+            self.assertGreater(trace.odom_rate_hz, 390.0)
+            self.assertEqual(trace.odom_count, 800)
+            self.assertTrue(np.all(trace.odom_valid[2:-2]))
+            np.testing.assert_allclose(trace.act_vx[5:-5], 0.45, atol=0.01)
 
 
 @unittest.skipUnless(_torch_available(), "requires RoboJuDo conda environment with torch")

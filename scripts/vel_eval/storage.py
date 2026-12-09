@@ -8,6 +8,7 @@ import queue
 import threading
 import time
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -78,10 +79,11 @@ class EvalRunWriter:
 
         self.telemetry_count = 0
         self.odom_count = 0
+        self.dropped_count = 0
         self._first_mono_ns: int | None = None
         self._last_mono_ns: int | None = None
 
-        self._queue: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=4096)
+        self._queue: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=16384)
         self._stop_event = threading.Event()
         self._thread = threading.Thread(target=self._writer_loop, daemon=True)
         self._thread.start()
@@ -109,7 +111,7 @@ class EvalRunWriter:
         try:
             self._queue.put_nowait(record)
         except queue.Full:
-            pass
+            self.dropped_count += 1
 
     def write_odom(self, sample: dict[str, Any]) -> None:
         record = dict(sample)
@@ -120,7 +122,7 @@ class EvalRunWriter:
         try:
             self._queue.put_nowait(record)
         except queue.Full:
-            pass
+            self.dropped_count += 1
 
     def _writer_loop(self) -> None:
         with open(self.trace_file, "ab") as f:
@@ -138,7 +140,7 @@ class EvalRunWriter:
                 if packed:
                     f.write(packed)
                     pending += 1
-                if pending >= 25:
+                if pending >= 100:
                     f.flush()
                     pending = 0
                 self._queue.task_done()
@@ -155,6 +157,7 @@ class EvalRunWriter:
         self.metadata["ended_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
         self.metadata["telemetry_count"] = self.telemetry_count
         self.metadata["odom_count"] = self.odom_count
+        self.metadata["dropped_count"] = self.dropped_count
         self.metadata["duration_s"] = round(duration_s, 3)
         self._write_metadata()
 
@@ -171,10 +174,16 @@ def list_runs(base_dir: str | Path) -> list[Path]:
     return runs
 
 
-def _read_trace_records(trace_file: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+@lru_cache(maxsize=4)
+def _read_trace_records_cached(
+    trace_file_str: str,
+    mtime_ns: int,
+    file_size: int,
+) -> tuple[tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]]:
+    del mtime_ns, file_size
     telemetry_rows: list[dict[str, Any]] = []
     odom_rows: list[dict[str, Any]] = []
-    with open(trace_file, "rb") as f:
+    with open(trace_file_str, "rb") as f:
         unpacker = msgpack.Unpacker(f, raw=False)
         for obj in unpacker:
             if not isinstance(obj, dict):
@@ -184,7 +193,14 @@ def _read_trace_records(trace_file: Path) -> tuple[list[dict[str, Any]], list[di
                 odom_rows.append(obj)
             else:
                 telemetry_rows.append(obj)
-    return telemetry_rows, odom_rows
+    telemetry_rows.sort(key=lambda r: int(r.get("mono_ns", 0)))
+    odom_rows.sort(key=lambda r: int(r.get("mono_ns", 0)))
+    return tuple(telemetry_rows), tuple(odom_rows)
+
+
+def _read_trace_records(trace_file: Path) -> tuple[tuple[dict[str, Any], ...], tuple[dict[str, Any], ...]]:
+    stat = trace_file.stat()
+    return _read_trace_records_cached(str(trace_file.resolve()), stat.st_mtime_ns, stat.st_size)
 
 
 def load_run(run_dir: str | Path, *, smooth_window_s: float = 0.10) -> EvalTrace:
@@ -194,8 +210,6 @@ def load_run(run_dir: str | Path, *, smooth_window_s: float = 0.10) -> EvalTrace
         metadata = json.load(f)
 
     telemetry_rows, odom_rows = _read_trace_records(run_path / "trace.msgpack")
-    telemetry_rows.sort(key=lambda r: int(r.get("mono_ns", 0)))
-    odom_rows.sort(key=lambda r: int(r.get("mono_ns", 0)))
 
     n = len(telemetry_rows)
     if n == 0:

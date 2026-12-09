@@ -198,18 +198,21 @@ def _zero_phase_smooth(values: np.ndarray, t_sec: np.ndarray, window_s: float) -
     if window_s <= 0.0 or len(t_sec) < 3:
         return values.copy()
     half_w = 0.5 * window_s
+    starts = np.searchsorted(t_sec, t_sec - half_w, side="left")
+    ends = np.searchsorted(t_sec, t_sec + half_w, side="right")
     out = np.empty_like(values, dtype=np.float64)
     for i, t_i in enumerate(t_sec):
-        mask = np.abs(t_sec - t_i) <= half_w
-        if not np.any(mask):
+        s_idx = int(starts[i])
+        e_idx = int(ends[i])
+        if e_idx <= s_idx:
             out[i] = values[i]
             continue
-        weights = 1.0 - np.abs(t_sec[mask] - t_i) / max(half_w, 1e-9)
+        weights = 1.0 - np.abs(t_sec[s_idx:e_idx] - t_i) / max(half_w, 1e-9)
         w_sum = float(np.sum(weights))
         if w_sum <= 1e-12:
             out[i] = values[i]
         else:
-            out[i] = np.sum(values[mask] * weights[:, None], axis=0) / w_sum
+            out[i] = np.sum(values[s_idx:e_idx] * weights[:, None], axis=0) / w_sum
     return out
 
 
@@ -340,9 +343,10 @@ def reconstruct_x2_pelvis_trajectory(
 
     tf_torso_sensor = x2_torso_to_odin_imu_matrix(torso_to_sensor_xyz, torso_to_sensor_rpy)
     rot_mats = np.zeros((n, 3, 3), dtype=np.float64)
+    right_indices = np.searchsorted(ot, t_tel_sec, side="right")
 
     for i, t_i in enumerate(t_tel_sec):
-        idx_right = int(np.searchsorted(ot, t_i, side="right"))
+        idx_right = int(right_indices[i])
         if idx_right == 0:
             nearest_dt = abs(float(ot[0] - t_i))
             age_ms[i] = (t_i - ot[0]) * 1000.0

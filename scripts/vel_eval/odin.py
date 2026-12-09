@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -13,10 +14,13 @@ from typing import Any
 class Odin1SubscriberConfig:
     """Configuration for subscribing to Odin1 pure-odometry ROS2 topics."""
 
-    topic: str = "/odin1/odometry"
+    topic: str = "/odin1/odometry_highfreq"
     expected_frame_id: str = "odom"
     expected_child_frame_id: str = "imu"
     node_name: str = "robojudo_odin1_eval_monitor"
+    qos_depth: int = 2000
+    qos_reliability: str = "reliable"
+    background_spin: bool = True
 
 
 def parse_odometry_message(msg: Any, rx_mono_ns: int | None = None) -> dict[str, Any]:
@@ -62,14 +66,15 @@ def parse_odometry_message(msg: Any, rx_mono_ns: int | None = None) -> dict[str,
 
 
 class Odin1Ros2Subscriber:
-    """Standalone ROS2 subscriber for Odin1 /odin1/odometry (lazy rclpy import)."""
+    """Standalone ROS2 subscriber for Odin1 /odin1/odometry_highfreq (lazy rclpy import)."""
 
     def __init__(self, cfg: Odin1SubscriberConfig, callback: Callable[[dict[str, Any]], None]):
         try:
             import rclpy
             from nav_msgs.msg import Odometry
+            from rclpy.executors import SingleThreadedExecutor
             from rclpy.node import Node
-            from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
+            from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
         except ImportError as exc:
             raise RuntimeError(
                 "X2 Odin1 mode requires ROS2 Python packages (rclpy, nav_msgs). "
@@ -84,12 +89,27 @@ class Odin1Ros2Subscriber:
             rclpy.init(args=None)
 
         self._node = Node(cfg.node_name)
-        # SensorDataQoS matches odin_ros_driver's qos_sensor publisher.
-        qos: QoSProfile = qos_profile_sensor_data
-        if qos.reliability != ReliabilityPolicy.BEST_EFFORT:
-            qos = qos_profile_sensor_data
+        reliability = (
+            ReliabilityPolicy.BEST_EFFORT
+            if cfg.qos_reliability.lower() == "best_effort"
+            else ReliabilityPolicy.RELIABLE
+        )
+        # Match odin_ros_driver's RELIABLE + VOLATILE high-rate queue to avoid drops at 400 Hz.
+        qos = QoSProfile(
+            depth=max(1, int(cfg.qos_depth)),
+            reliability=reliability,
+            durability=DurabilityPolicy.VOLATILE,
+        )
         self._sub = self._node.create_subscription(Odometry, cfg.topic, self._on_odom, qos)
         self._frame_warned = False
+
+        self._executor = SingleThreadedExecutor()
+        self._executor.add_node(self._node)
+        self._stop_event = threading.Event()
+        self._spin_thread: threading.Thread | None = None
+        if cfg.background_spin:
+            self._spin_thread = threading.Thread(target=self._spin_loop, daemon=True)
+            self._spin_thread.start()
 
     def _on_odom(self, msg: Any) -> None:
         sample = parse_odometry_message(msg)
@@ -104,12 +124,23 @@ class Odin1Ros2Subscriber:
             self._frame_warned = True
         self._callback(sample)
 
+    def _spin_loop(self) -> None:
+        while not self._stop_event.is_set() and self._rclpy.ok():
+            self._executor.spin_once(timeout_sec=0.02)
+
     def spin_once(self, timeout_sec: float = 0.01) -> None:
+        if self._spin_thread is not None:
+            return
         if self._rclpy.ok():
-            self._rclpy.spin_once(self._node, timeout_sec=timeout_sec)
+            self._executor.spin_once(timeout_sec=timeout_sec)
 
     def close(self) -> None:
+        self._stop_event.set()
+        if self._spin_thread is not None and self._spin_thread.is_alive():
+            self._spin_thread.join(timeout=2.0)
         try:
+            self._executor.remove_node(self._node)
+            self._executor.shutdown()
             self._node.destroy_node()
         finally:
             if self._owns_rclpy and self._rclpy.ok():
