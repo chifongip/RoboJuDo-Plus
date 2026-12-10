@@ -392,6 +392,63 @@ class TestPipelineEvalTelemetryPublisher(unittest.TestCase):
             pub.close()
             conflict_pub.close()
 
+    def test_publisher_swallows_unexpected_publish_errors_without_crashing(self):
+        from robojudo.tools.eval_telemetry import EvalTelemetryCfg, EvalTelemetryPublisher
+
+        pub = EvalTelemetryPublisher(
+            EvalTelemetryCfg(endpoint="tcp://127.0.0.1:15571"),
+            robot="g1",
+            config_name="g1_29_locomanipulation_stiff_real",
+        )
+        self.assertTrue(pub.enabled)
+        try:
+            pub.configure_joints(["left_hip_pitch_joint", "waist_yaw_joint", "waist_pitch_joint", "waist_roll_joint"])
+
+            # 1. Mismatched dof_pos length (IndexError) must return False without raising
+            bad_env_data = SimpleNamespace(
+                dof_pos=np.array([0.1], dtype=np.float32),
+                dof_vel=np.array([0.0], dtype=np.float32),
+            )
+            self.assertFalse(
+                pub.publish(
+                    env_data=bad_env_data,
+                    extras={"locomotion_command": [0.2, 0.0, 0.0]},
+                    timestep=1,
+                    mode="RL_DEFAULT",
+                    rl_active=True,
+                )
+            )
+            self.assertTrue(pub._publish_error_logged)
+
+            # 2. Unexpected ZMQError on send must also return False without raising
+            class _FailingSocket:
+                def send(self, *_args, **_kwargs):
+                    raise zmq.ZMQError("simulated send error")
+
+                def close(self, linger=0):
+                    del linger
+
+            real_socket = pub._socket
+            pub._socket = _FailingSocket()
+            try:
+                good_env_data = SimpleNamespace(
+                    dof_pos=np.zeros(4, dtype=np.float32),
+                    dof_vel=np.zeros(4, dtype=np.float32),
+                )
+                self.assertFalse(
+                    pub.publish(
+                        env_data=good_env_data,
+                        extras={"locomotion_command": [0.2, 0.0, 0.0]},
+                        timestep=2,
+                        mode="RL_DEFAULT",
+                        rl_active=True,
+                    )
+                )
+            finally:
+                pub._socket = real_socket
+        finally:
+            pub.close()
+
 
 @unittest.skipUnless(_dash_available(), "requires dash and plotly")
 class TestEvalVelocityUi(unittest.TestCase):

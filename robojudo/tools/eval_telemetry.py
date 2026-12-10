@@ -42,6 +42,7 @@ class EvalTelemetryPublisher:
         self._waist_indices: np.ndarray | None = None
         self.env_num_dofs: int | None = None
         self.robot_variant: str = robot
+        self._publish_error_logged = False
 
         if not self.enabled:
             return
@@ -88,49 +89,58 @@ class EvalTelemetryPublisher:
         if not self.enabled or self._socket is None:
             return False
 
-        loco_cmd = None
-        if extras:
-            raw_cmd = extras.get("locomotion_command")
-            if raw_cmd is not None:
-                loco_cmd = _to_float_list(raw_cmd)
-
-        waist_pos = None
-        waist_vel = None
-        if self._waist_indices is not None and env_data is not None:
-            dof_pos = getattr(env_data, "dof_pos", None)
-            dof_vel = getattr(env_data, "dof_vel", None)
-            if dof_pos is not None:
-                waist_pos = np.asarray(dof_pos, dtype=np.float32)[self._waist_indices].tolist()
-            if dof_vel is not None:
-                waist_vel = np.asarray(dof_vel, dtype=np.float32)[self._waist_indices].tolist()
-
-        payload = {
-            "kind": "telemetry",
-            "schema_version": 1,
-            "mono_ns": time.monotonic_ns(),
-            "wall_time": time.time(),
-            "timestep": int(timestep),
-            "robot": self.robot,
-            "robot_variant": self.robot_variant,
-            "env_num_dofs": self.env_num_dofs,
-            "config_name": self.config_name,
-            "policy_freq": self.policy_freq,
-            "mode": str(mode),
-            "rl_active": bool(rl_active),
-            "locomotion_command": loco_cmd,
-            "base_pos": _to_float_list(getattr(env_data, "base_pos", None)) if env_data is not None else None,
-            "base_quat": _to_float_list(getattr(env_data, "base_quat", None)) if env_data is not None else None,
-            "base_lin_vel": _to_float_list(getattr(env_data, "base_lin_vel", None)) if env_data is not None else None,
-            "base_ang_vel": _to_float_list(getattr(env_data, "base_ang_vel", None)) if env_data is not None else None,
-            "waist_joint_names": self._waist_joint_names,
-            "waist_dof_pos": waist_pos,
-            "waist_dof_vel": waist_vel,
-        }
-
         try:
+            loco_cmd = None
+            if extras:
+                raw_cmd = extras.get("locomotion_command")
+                if raw_cmd is not None:
+                    loco_cmd = _to_float_list(raw_cmd)
+
+            waist_pos = None
+            waist_vel = None
+            if self._waist_indices is not None and env_data is not None:
+                dof_pos = getattr(env_data, "dof_pos", None)
+                dof_vel = getattr(env_data, "dof_vel", None)
+                if dof_pos is not None:
+                    waist_pos = np.asarray(dof_pos, dtype=np.float32)[self._waist_indices].tolist()
+                if dof_vel is not None:
+                    waist_vel = np.asarray(dof_vel, dtype=np.float32)[self._waist_indices].tolist()
+
+            payload = {
+                "kind": "telemetry",
+                "schema_version": 1,
+                "mono_ns": time.monotonic_ns(),
+                "wall_time": time.time(),
+                "timestep": int(timestep),
+                "robot": self.robot,
+                "robot_variant": self.robot_variant,
+                "env_num_dofs": self.env_num_dofs,
+                "config_name": self.config_name,
+                "policy_freq": self.policy_freq,
+                "mode": str(mode),
+                "rl_active": bool(rl_active),
+                "locomotion_command": loco_cmd,
+                "base_pos": _to_float_list(getattr(env_data, "base_pos", None)) if env_data is not None else None,
+                "base_quat": _to_float_list(getattr(env_data, "base_quat", None)) if env_data is not None else None,
+                "base_lin_vel": _to_float_list(getattr(env_data, "base_lin_vel", None))
+                if env_data is not None
+                else None,
+                "base_ang_vel": _to_float_list(getattr(env_data, "base_ang_vel", None))
+                if env_data is not None
+                else None,
+                "waist_joint_names": self._waist_joint_names,
+                "waist_dof_pos": waist_pos,
+                "waist_dof_vel": waist_vel,
+            }
+
             self._socket.send(msgpack.packb(payload, use_bin_type=True), flags=zmq.NOBLOCK)
             return True
         except zmq.Again:
+            return False
+        except Exception as exc:
+            if not self._publish_error_logged:
+                logger.warning("Failed to publish eval telemetry on %s: %s", self.cfg.endpoint, exc)
+                self._publish_error_logged = True
             return False
 
     def close(self) -> None:
