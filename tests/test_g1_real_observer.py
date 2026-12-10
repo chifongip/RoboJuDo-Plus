@@ -63,15 +63,21 @@ class G1RealObserverTests(unittest.TestCase):
     def observer_preset(self):
         return ConfigManager("g1_23_locomanipulation_locomimic_real_observer").get_cfg()
 
-    def test_deployment_preset_is_off_and_inherits_the_stiff_baseline(self):
+    def test_deployment_preset_is_off_and_uses_fix_preset(self):
         baseline = ConfigManager("g1_23_locomanipulation_locomimic_real").get_cfg()
         cfg = self.observer_preset()
-        self.assertEqual(cfg.model_dump(exclude={"env"}), baseline.model_dump(exclude={"env"}))
-        self.assertEqual(cfg.env.model_dump(exclude={"observer"}), baseline.env.model_dump())
-        self.assertEqual(cfg.env.observer.mode, "OFF")
         sim = ConfigManager("g1_23_locomanipulation_locomimic_observer").get_cfg()
+        self.assertEqual(
+            cfg.model_dump(exclude={"env", "loco_policy", "joint_default_dof"}),
+            baseline.model_dump(exclude={"env", "loco_policy", "joint_default_dof"}),
+        )
+        self.assertEqual(cfg.loco_policy, sim.loco_policy)
+        self.assertEqual(cfg.joint_default_dof, sim.joint_default_dof)
+        self.assertEqual(cfg.env.model_dump(exclude={"observer", "dof"}), baseline.env.model_dump(exclude={"dof"}))
+        self.assertEqual(cfg.env.dof, sim.env.dof)
+        self.assertEqual(cfg.env.observer.mode, "OFF")
         self.assertEqual(cfg.env.observer.model_dump(exclude={"mode"}), sim.env.observer.model_dump(exclude={"mode"}))
-        limits = dict(zip(baseline.env.dof.joint_names, baseline.env.dof.torque_limits, strict=True))
+        limits = dict(zip(cfg.env.dof.joint_names, cfg.env.dof.torque_limits, strict=True))
         self.assertEqual(cfg.env.observer.actuator_limits_nm, [limits[name] for name in cfg.env.observer.joint_names])
 
     def test_29_dof_deployment_preset_matches_sim_and_uses_all_arm_slots(self):

@@ -96,7 +96,7 @@ class JointObserverCalibrationTests(unittest.TestCase):
     def test_setup_uses_calibration_checkpoint_and_registered_arm_order(self):
         for robot, policy, count in (
             ("x2", "policy_fine_tune", 14),
-            ("g1-23", "policy_23dof_stiff", 10),
+            ("g1-23", "policy_23dof_fix", 10),
             ("g1-29", "policy_29dof_stiff", 14),
         ):
             with self.subTest(robot=robot):

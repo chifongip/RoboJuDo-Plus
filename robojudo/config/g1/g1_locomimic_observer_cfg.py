@@ -16,11 +16,19 @@ from .observer_parameters import JOINT_NAMES as JOINT_NAMES_29
 from .observer_parameters import selected_observer_parameters as selected_observer_parameters_29
 from .observer_parameters_23 import JOINT_NAMES as JOINT_NAMES_23
 from .observer_parameters_23 import selected_observer_parameters as selected_observer_parameters_23
-from .policy.g1_locomanipulation_policy_cfg import G1Locomanipulation23ObsDoF, G1Locomanipulation29ObsDoF
+from .policy.g1_locomanipulation_policy_cfg import (
+    G1Locomanipulation23ObsDoF,
+    G1Locomanipulation23PolicyCfg,
+    G1Locomanipulation29ObsDoF,
+)
 
-_DOF_23 = G1Locomanipulation23ObsDoF.from_preset("stiff")
+_DOF_23 = G1Locomanipulation23ObsDoF.from_preset("fix")
 _ACTUATOR_LIMITS_23_BY_NAME = dict(zip(_DOF_23.joint_names, _DOF_23.torque_limits, strict=True))
 _OBSERVER_PARAMETERS_23 = selected_observer_parameters_23()
+_LOCO_POLICY_23 = G1Locomanipulation23PolicyCfg(
+    policy_name="policy_23dof_fix",
+    pd_gain_preset="fix",
+)
 _DOF_29 = G1Locomanipulation29ObsDoF.from_preset("stiff")
 _ACTUATOR_LIMITS_29_BY_NAME = dict(zip(_DOF_29.joint_names, _DOF_29.torque_limits, strict=True))
 _OBSERVER_PARAMETERS_29 = selected_observer_parameters_29()
@@ -28,7 +36,7 @@ _OBSERVER_PARAMETERS_29 = selected_observer_parameters_29()
 
 @cfg_registry.register
 class g1_23_locomanipulation_locomimic_observer(g1_23_locomanipulation_locomimic):
-    """Stiff 23-DOF G1 Locomanipulation with arm disturbance correction in MuJoCo."""
+    """Fix 23-DOF G1 Locomanipulation with arm disturbance correction in MuJoCo."""
 
     env: G1_23ObserverMujocoEnvCfg = G1_23ObserverMujocoEnvCfg(
         dof=_DOF_23,
@@ -48,11 +56,13 @@ class g1_23_locomanipulation_locomimic_observer(g1_23_locomanipulation_locomimic
             release_slew_nm_s=16.0,
         ),
     )
+    loco_policy: G1Locomanipulation23PolicyCfg = _LOCO_POLICY_23
+    joint_default_dof: G1Locomanipulation23ObsDoF = _DOF_23
 
 
 @cfg_registry.register
 class g1_23_locomanipulation_locomimic_real_observer(g1_23_locomanipulation_locomimic_real):
-    """Stiff 23-DOF G1 with optional hardware observation, OFF by default."""
+    """Fix 23-DOF G1 with optional hardware observation, OFF by default."""
 
     env: G1_23ObserverRealEnvCfg = G1_23ObserverRealEnvCfg(
         dof=_DOF_23,
@@ -69,6 +79,8 @@ class g1_23_locomanipulation_locomimic_real_observer(g1_23_locomanipulation_loco
             release_slew_nm_s=16.0,
         ),
     )
+    loco_policy: G1Locomanipulation23PolicyCfg = _LOCO_POLICY_23
+    joint_default_dof: G1Locomanipulation23ObsDoF = _DOF_23
 
 
 @cfg_registry.register

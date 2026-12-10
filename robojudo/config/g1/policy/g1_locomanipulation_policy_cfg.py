@@ -32,6 +32,8 @@ G1_LOCOMANIPULATION_23_DEFAULT_POS = _select_23(G1_LOCOMANIPULATION_29_DEFAULT_P
 
 _LOWER_STIFF_STIFFNESS = [100.0, 100.0, 100.0, 200.0, 20.0, 20.0] * 2
 _LOWER_STIFF_DAMPING = [2.5, 2.5, 2.5, 5.0, 0.2, 0.1] * 2
+_LOWER_FIX_STIFFNESS = [100.0, 200.0, 100.0, 200.0, 40.0, 40.0] * 2
+_LOWER_FIX_DAMPING = [2.5, 5.0, 2.5, 5.0, 2.0, 2.0] * 2
 _LOWER_DEFAULT_STIFFNESS = [
     40.17923863450712,
     99.09842777666111,
@@ -54,6 +56,10 @@ G1_LOCOMANIPULATION_PD_GAIN_PRESETS_23: dict[str, tuple[list[float], list[float]
         [*_LOWER_STIFF_STIFFNESS, 200.0, *([60.0] * 10)],
         [*_LOWER_STIFF_DAMPING, 5.0, *([1.5] * 10)],
     ),
+    "fix": (
+        [*_LOWER_FIX_STIFFNESS, 200.0, *([60.0] * 10)],
+        [*_LOWER_FIX_DAMPING, 5.0, *([1.5] * 10)],
+    ),
     "default": (
         [*_LOWER_DEFAULT_STIFFNESS, 40.17923863450712, *([14.25062309787429] * 10)],
         [*_LOWER_DEFAULT_DAMPING, 2.557889775413375, *([0.907222843292423] * 10)],
@@ -70,6 +76,11 @@ G1_LOCOMANIPULATION_ACTION_SCALE_PRESETS_23: dict[str, list[float]] = {
     "stiff": [
         *[0.22, 0.3475, 0.22, 0.17375, 0.625, 0.625],
         *[0.22, 0.3475, 0.22, 0.17375, 0.625, 0.625],
+        0.11,
+    ],
+    "fix": [
+        *[0.22, 0.17375, 0.22, 0.17375, 0.3125, 0.3125],
+        *[0.22, 0.17375, 0.22, 0.17375, 0.3125, 0.3125],
         0.11,
     ],
     "default": [
@@ -193,7 +204,7 @@ class G1LocomanipulationPolicyCfg(PolicyCfg):
 
 class G1Locomanipulation23PolicyCfg(G1LocomanipulationPolicyCfg):
     policy_name: str = "policy_23dof_stiff"
-    pd_gain_preset: Literal["default", "stiff"] = "stiff"
+    pd_gain_preset: Literal["default", "stiff", "fix"] = "stiff"
     obs_dof: DoFConfig = G1Locomanipulation23ObsDoF()
     action_dof: DoFConfig = G1Locomanipulation23ActionDoF()
     num_obs: int = 360

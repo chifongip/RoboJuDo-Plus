@@ -25,14 +25,21 @@ class G1ObserverTests(unittest.TestCase):
         self.addCleanup(env.shutdown)
         return env
 
-    def test_observer_preset_uses_stiff_baseline_and_arm_joints(self):
+    def test_observer_preset_uses_fix_preset_and_arm_joints(self):
         from robojudo.config.g1.observer_parameters_23 import JOINT_NAMES, selected_observer_parameters
+        from robojudo.config.g1.policy.g1_locomanipulation_policy_cfg import G1Locomanipulation23ObsDoF
 
         cfg = self.make_config()
         baseline = ConfigManager("g1_23_locomanipulation_locomimic").get_cfg()
-        self.assertEqual(cfg.model_dump(exclude={"env"}), baseline.model_dump(exclude={"env"}))
-        self.assertEqual(cfg.loco_policy.policy_name, "policy_23dof_stiff")
-        self.assertEqual(cfg.env.dof, baseline.env.dof)
+        expected_dof = G1Locomanipulation23ObsDoF.from_preset("fix")
+        self.assertEqual(
+            cfg.model_dump(exclude={"env", "loco_policy", "joint_default_dof"}),
+            baseline.model_dump(exclude={"env", "loco_policy", "joint_default_dof"}),
+        )
+        self.assertEqual(cfg.loco_policy.policy_name, "policy_23dof_fix")
+        self.assertEqual(cfg.loco_policy.pd_gain_preset, "fix")
+        self.assertEqual(cfg.env.dof, expected_dof)
+        self.assertEqual(cfg.joint_default_dof, expected_dof)
         self.assertEqual(cfg.env.xml, baseline.env.xml)
         self.assertEqual(cfg.env.sim_dt * cfg.env.sim_decimation, 0.02)
         self.assertEqual(cfg.env.observer.joint_names, cfg.env.dof.joint_names[-10:])

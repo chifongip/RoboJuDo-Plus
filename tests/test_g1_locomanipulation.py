@@ -439,6 +439,10 @@ class TestG1Locomanipulation(unittest.TestCase):
                 pd_gain_preset="default",
             ),
             G1Locomanipulation23PolicyCfg(),
+            G1Locomanipulation23PolicyCfg(
+                policy_name="policy_23dof_fix",
+                pd_gain_preset="fix",
+            ),
             G1Locomanipulation29PolicyCfg(),
         ]
         for cfg in configs:
