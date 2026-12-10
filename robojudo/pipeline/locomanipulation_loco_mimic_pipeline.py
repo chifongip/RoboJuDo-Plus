@@ -226,6 +226,15 @@ class LocomanipulationLocoMimicPipelineMixin:
                 # policy_manager.step() can complete an interpolation and change policy.
                 self.policy.debug_viz(self.visualizer, env_data, ctrl_data, extras)
         self._record_upper_body_sample(env_data, extras, pd_target, rl_active=rl_active)
+        publish_eval = getattr(self, "_publish_eval_telemetry", None)
+        if publish_eval is not None:
+            mode_obj = getattr(self, "mode", None)
+            publish_eval(
+                env_data,
+                extras,
+                mode=mode_obj.value if mode_obj is not None else "UNKNOWN",
+                rl_active=rl_active,
+            )
         if rl_active or self.policy_manager.warmup_policy_indices:
             try:
                 self.policy_manager.step(env_data, ctrl_data)

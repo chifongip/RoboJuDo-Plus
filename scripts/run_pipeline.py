@@ -160,6 +160,9 @@ def main():
                     debug_logger = getattr(pipeline, "debug_logger", None)
                     if debug_logger is not None:
                         debug_logger.close()
+                    close_eval_telemetry = getattr(pipeline, "close_eval_telemetry", None)
+                    if close_eval_telemetry is not None:
+                        close_eval_telemetry()
 
 
 if __name__ == "__main__":

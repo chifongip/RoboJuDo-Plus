@@ -297,6 +297,15 @@ class FourModePipelineMixin(UpperBodyZmqPipelineMixin):
         self.ctrl_manager.post_step_callback(ctrl_data)
         self.policy.post_step_callback(commands)
         self._record_upper_body_sample(env_data, extras, pd_target, rl_active=rl_active)
+        publish_eval = getattr(self, "_publish_eval_telemetry", None)
+        if publish_eval is not None:
+            mode_obj = getattr(self, "mode", None)
+            publish_eval(
+                env_data,
+                extras,
+                mode=mode_obj.value if mode_obj is not None else "UNKNOWN",
+                rl_active=rl_active,
+            )
         if self.visualizer is not None and rl_active:
             self.policy.debug_viz(self.visualizer, env_data, ctrl_data, extras)
         if self.cfg.debug.log_obs:
@@ -352,10 +361,14 @@ class FourModePipelineMixin(UpperBodyZmqPipelineMixin):
         if log_observations:
             observer_status = getattr(self.env, "get_observer_status", None)
             self._debug_observer_status = observer_status() if observer_status is not None else None
-        self._post_mode_step(
-            env_data,
-            ctrl_data,
-            extras,
-            pd_target,
-            rl_active=self.mode in (ControlMode.RL_DEFAULT, ControlMode.RECOVERY_DEFAULT),
-        )
+        self._eval_dry_run = bool(dry_run)
+        try:
+            self._post_mode_step(
+                env_data,
+                ctrl_data,
+                extras,
+                pd_target,
+                rl_active=self.mode in (ControlMode.RL_DEFAULT, ControlMode.RECOVERY_DEFAULT),
+            )
+        finally:
+            self._eval_dry_run = False
